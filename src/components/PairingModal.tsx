@@ -173,7 +173,33 @@ export function PairingModal({
           </div>
         ) : null}
 
-        <p className="mt-6 border-t border-slate-800/80 pt-4 text-xs text-slate-400">
+        {session && !expired && (
+          <div className="mt-5 rounded-xl border border-slate-800 bg-[#060913] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-200">
+                Ubuntu noutbukdan to‘liq Android ekranini ulash (boshqa ilovalarga chiqsangiz ham ishlaydi)
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const origin = window.location.origin;
+                  const cmd = `python3 -m ubuntu-agent.main --server ${origin} --code ${session.code}`;
+                  await navigator.clipboard.writeText(cmd).catch(() => {});
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1800);
+                }}
+                className="shrink-0 rounded-md border border-slate-700 px-2.5 py-1 text-[11px] font-medium text-blue-300 hover:border-blue-500"
+              >
+                Buyruqni nusxalash
+              </button>
+            </div>
+            <p className="font-mono text-[11px] text-slate-400 break-all">
+              {`python3 -m ubuntu-agent.main --server ${window.location.origin} --code ${session.code}`}
+            </p>
+          </div>
+        )}
+
+        <p className="mt-5 border-t border-slate-800/80 pt-4 text-xs text-slate-400">
           Ruxsatsiz qurilmalar ushbu bir martalik kod va Android ekranidagi tasdiqsiz ulana olmaydi.
         </p>
       </div>

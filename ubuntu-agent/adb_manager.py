@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -108,12 +109,12 @@ class AdbManager:
         )
 
     def send_text(self, serial: str, text: str) -> None:
-        # Escape characters that Android `input text` treats specially, without shell=True
+        # Escape shell metacharacters safely before passing to Android `input text`
         safe = re.sub(r"[^a-zA-Z0-9 .,!?@#%&()_+\-=:/]", "", text)[:200]
         if not safe:
             return
         encoded = safe.replace(" ", "%s")
-        self._run(["-s", serial, "shell", "input", "text", encoded])
+        self._run(["-s", serial, "shell", "input", "text", shlex.quote(encoded)])
 
     def send_key(self, serial: str, key: str) -> None:
         keycode = ALLOWED_INPUT_KEYS.get(key)

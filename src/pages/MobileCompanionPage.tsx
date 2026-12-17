@@ -110,6 +110,7 @@ export function MobileCompanionPage({
   const localStreamRef = useRef<MediaStream | null>(null);
   const frameTimerRef = useRef<number | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const batteryRef = useRef<{ level: number | null; charging: boolean }>({
     level: batteryLevel,
     charging: isCharging,
@@ -325,7 +326,13 @@ export function MobileCompanionPage({
       .then((res) => setFiles(res.files))
       .catch((err) => {
         const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('revoked')) {
+        if (
+          msg.includes('401') ||
+          msg.includes('403') ||
+          msg.includes('404') ||
+          msg.toLowerCase().includes('revoked') ||
+          msg.toLowerCase().includes('not found')
+        ) {
           saveCompanionSession(null);
           setPairedDevice(null);
           setDeviceToken(null);
@@ -372,6 +379,10 @@ export function MobileCompanionPage({
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
+    if (wakeLockRef.current) {
+      void wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
     setSharingStream(false);
     if (notifyDesktop && pairedDevice && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'screen:stopped', deviceId: pairedDevice.id }));
@@ -415,6 +426,17 @@ export function MobileCompanionPage({
         void previewVideoRef.current.play().catch(() => {});
       }
       setSharingStream(true);
+      const navWake = navigator as Navigator & {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      };
+      if (navWake.wakeLock) {
+        void navWake.wakeLock
+          .request('screen')
+          .then((wl) => {
+            wakeLockRef.current = wl;
+          })
+          .catch(() => {});
+      }
 
       const pc = new RTCPeerConnection({
         iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],

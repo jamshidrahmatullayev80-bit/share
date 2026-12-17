@@ -25,6 +25,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.linkphone.pro.network.ControlInputPayload
 import com.linkphone.pro.network.LinkPhoneClient
 import com.linkphone.pro.services.LinkAccessibilityService
+import com.linkphone.pro.services.LinkBridgeService
 import com.linkphone.pro.services.ScreenMirrorService
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -40,11 +41,10 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val contents = result.contents ?: return@registerForActivityResult
-        // Parse ?pair=123456 URL from QR code
         val match = Regex("[?&]pair=(\\d{6})").find(contents)
         if (match != null) {
             codeInput.setText(match.groupValues[1])
-            val server = contents.substringBefore("/?")
+            val server = contents.substringBefore("?").trimEnd('/')
             if (server.startsWith("http")) serverInput.setText(server)
         }
     }
@@ -58,15 +58,19 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
                 putExtra(ScreenMirrorService.EXTRA_DATA_INTENT, result.data)
             }
             ContextCompat.startForegroundService(this, svc)
-            statusText.text = "Screen mirroring active via MediaProjection"
+            statusText.text = "Ekran uzatish faol — boshqa ilovalarga chiqsangiz ham ishlayveradi"
         } else {
-            Toast.makeText(this, "Screen capture permission denied", Toast.LENGTH_SHORT).show()
+            LinkPhoneClient.sendJson(JSONObject().apply {
+                put("type", "screen:rejected")
+                put("deviceId", LinkPhoneClient.deviceId)
+                put("reason", "Telefonda ekran yozish ruxsati berilmadi.")
+            })
+            Toast.makeText(this, "Ekran uzatish ruxsati rad etildi", Toast.LENGTH_SHORT).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LinkPhoneClient.listener = this
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -78,45 +82,47 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
             textSize = 22f
         }
         statusText = TextView(this).apply {
-            text = "Not paired"
+            text = "Ulanmagan"
             setPadding(0, 12, 0, 24)
         }
         serverInput = EditText(this).apply {
-            hint = "Server URL (e.g. https://your-host or http://192.168.1.10:3000)"
+            hint = "Server URL (masalan https://share-npkl.onrender.com)"
         }
         codeInput = EditText(this).apply {
-            hint = "6-Digit Pairing Code"
+            hint = "6 xonali ulanish kodi"
         }
-        mirrorCheck = CheckBox(this).apply { text = "Authorize Screen Mirroring"; isChecked = true }
-        remoteCheck = CheckBox(this).apply { text = "Authorize Remote Control"; isChecked = true }
-        notifyCheck = CheckBox(this).apply { text = "Authorize Notifications & Call Alerts"; isChecked = true }
+        mirrorCheck = CheckBox(this).apply { text = "Ekran uzatishga ruxsat berish"; isChecked = true }
+        remoteCheck = CheckBox(this).apply { text = "Masofaviy boshqaruvga ruxsat berish"; isChecked = true }
+        notifyCheck = CheckBox(this).apply { text = "Qo‘ng‘iroq va bildirishnomalarni yuborish"; isChecked = true }
 
         val scanQrBtn = Button(this).apply {
-            text = "Scan QR Code"
+            text = "QR kodni skanerlash"
             setOnClickListener { qrLauncher.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)) }
         }
         val pairBtn = Button(this).apply {
-            text = "Confirm & Pair Device"
+            text = "Tasdiqlash va ulash"
             setOnClickListener { performPairing() }
         }
         val mirrorBtn = Button(this).apply {
-            text = "Grant MediaProjection & Start Mirror"
+            text = "Ekran uzatishni yoqish (fon rejimida ishlaydi)"
             setOnClickListener { requestMediaProjection() }
         }
         val notifySettingsBtn = Button(this).apply {
-            text = "Enable Notification Access"
+            text = "Bildirishnoma ruxsatini yoqish"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         val accessSettingsBtn = Button(this).apply {
-            text = "Enable Remote Input Accessibility"
+            text = "Masofaviy bosish/yozish ruxsatini yoqish"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val disconnectBtn = Button(this).apply {
-            text = "Disconnect"
+            text = "Aloqani uzish"
             setOnClickListener {
+                clearSavedSession()
                 stopService(Intent(this@MainActivity, ScreenMirrorService::class.java))
+                stopService(Intent(this@MainActivity, LinkBridgeService::class.java))
                 LinkPhoneClient.disconnect()
-                statusText.text = "Disconnected"
+                statusText.text = "Aloqa uzildi"
             }
         }
 
@@ -128,6 +134,45 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
 
         setContentView(root)
         requestRuntimePermissions()
+        restoreSavedSession()
+
+        if (intent?.getBooleanExtra(EXTRA_PROMPT_PROJECTION, false) == true) {
+            requestMediaProjection()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_PROMPT_PROJECTION, false)) {
+            requestMediaProjection()
+        }
+    }
+
+    private fun restoreSavedSession() {
+        val prefs = getSharedPreferences("linkphone_prefs", MODE_PRIVATE)
+        val savedUrl = prefs.getString("server_url", null).orEmpty()
+        val savedToken = prefs.getString("device_token", null).orEmpty()
+        val savedId = prefs.getString("device_id", null).orEmpty()
+        if (savedUrl.isNotEmpty()) serverInput.setText(savedUrl)
+        if (savedUrl.isNotEmpty() && savedToken.isNotEmpty() && savedId.isNotEmpty()) {
+            LinkPhoneClient.serverBaseUrl = savedUrl
+            LinkPhoneClient.deviceToken = savedToken
+            LinkPhoneClient.deviceId = savedId
+            ContextCompat.startForegroundService(this, Intent(this, LinkBridgeService::class.java))
+            statusText.text = "Saqlangan aloqa faol ($savedId)"
+        }
+    }
+
+    private fun saveSession(serverUrl: String, deviceId: String, token: String) {
+        getSharedPreferences("linkphone_prefs", MODE_PRIVATE).edit()
+            .putString("server_url", serverUrl)
+            .putString("device_id", deviceId)
+            .putString("device_token", token)
+            .apply()
+    }
+
+    private fun clearSavedSession() {
+        getSharedPreferences("linkphone_prefs", MODE_PRIVATE).edit().clear().apply()
     }
 
     private fun requestRuntimePermissions() {
@@ -154,10 +199,10 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
     }
 
     private fun performPairing() {
-        val baseUrl = serverInput.text.toString().trim()
+        val baseUrl = serverInput.text.toString().trim().trimEnd('/')
         val code = codeInput.text.toString().trim()
         if (baseUrl.isEmpty() || code.length != 6) {
-            Toast.makeText(this, "Enter server URL and 6-digit code", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Server URL va 6 xonali kodni kiriting", Toast.LENGTH_SHORT).show()
             return
         }
         val (pct, charging) = readBattery()
@@ -166,11 +211,15 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
                 baseUrl, code, pct, charging,
                 remoteCheck.isChecked, mirrorCheck.isChecked, notifyCheck.isChecked
             )
-            res.onSuccess {
-                LinkPhoneClient.connectWebSocket()
-                statusText.text = "Paired (${it.first}) · Connecting WebSocket..."
+            res.onSuccess { (id, token) ->
+                saveSession(baseUrl, id, token)
+                ContextCompat.startForegroundService(
+                    this@MainActivity,
+                    Intent(this@MainActivity, LinkBridgeService::class.java)
+                )
+                statusText.text = "Ulandi ($id) · Fon xizmati faollashtirildi"
             }.onFailure {
-                statusText.text = "Pairing error: ${it.message}"
+                statusText.text = "Ulanish xatosi: ${it.message}"
             }
         }
     }
@@ -182,21 +231,12 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
 
     override fun onConnected() {
         runOnUiThread {
-            statusText.text = "Connected to LinkPhone PRO"
-            val (pct, charging) = readBattery()
-            LinkPhoneClient.sendJson(JSONObject().apply {
-                put("type", "device:telemetry")
-                put("deviceId", LinkPhoneClient.deviceId)
-                if (pct != null) put("batteryLevel", pct)
-                put("isCharging", charging)
-                put("connectionType", "Android Native WS")
-                put("connectionQuality", "Optimal")
-            })
+            statusText.text = "LinkPhone PRO serveriga ulangan"
         }
     }
 
     override fun onDisconnected(reason: String) {
-        runOnUiThread { statusText.text = "Disconnected: $reason" }
+        runOnUiThread { statusText.text = "Ulanish uzildi: $reason" }
     }
 
     override fun onRemoteInput(payload: ControlInputPayload) {
@@ -228,5 +268,9 @@ class MainActivity : AppCompatActivity(), LinkPhoneClient.Listener {
 
     override fun onStopMirrorRequested() {
         stopService(Intent(this, ScreenMirrorService::class.java))
+    }
+
+    companion object {
+        const val EXTRA_PROMPT_PROJECTION = "prompt_projection"
     }
 }

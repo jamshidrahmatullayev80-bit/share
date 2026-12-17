@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -14,6 +15,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -52,6 +54,12 @@ class ScreenMirrorService : Service() {
 
         workerThread = HandlerThread("LinkPhoneMirrorThread").apply { start() }
         val handler = Handler(workerThread!!.looper)
+
+        mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopSelf()
+            }
+        }, handler)
 
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader?.setOnImageAvailableListener({ reader ->
@@ -114,14 +122,25 @@ class ScreenMirrorService : Service() {
             NotificationChannel(channelId, "LinkPhone Screen Mirroring", NotificationManager.IMPORTANCE_LOW)
         )
         val notification = Notification.Builder(this, channelId)
-            .setContentTitle("LinkPhone PRO Mirroring Active")
-            .setContentText("Your screen is shared with your paired Ubuntu/PC session.")
+            .setContentTitle("LinkPhone PRO ekran uzatish faol")
+            .setContentText("Telefon ekraningiz boshqa ilovalarda ham kompyuterga uzatilmoqda.")
             .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setOngoing(true)
             .build()
-        startForeground(101, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(101, notification)
+        }
     }
 
     override fun onDestroy() {
+        if (LinkPhoneClient.deviceId.isNotEmpty()) {
+            LinkPhoneClient.sendJson(JSONObject().apply {
+                put("type", "screen:stopped")
+                put("deviceId", LinkPhoneClient.deviceId)
+            })
+        }
         virtualDisplay?.release()
         imageReader?.close()
         mediaProjection?.stop()

@@ -1,12 +1,30 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+function loadOrCreatePersistentSecret(): string {
+  const storageDir = path.resolve(process.env.LINKPHONE_STORAGE_DIR || './storage');
+  const secretPath = path.join(storageDir, '.jwt_secret');
+  try {
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    fs.mkdirSync(storageDir, { recursive: true });
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretPath, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const PERSISTENT_FALLBACK_SECRET = loadOrCreatePersistentSecret();
 
 export function getJwtSecret(): string {
   const configured = process.env.LINKPHONE_JWT_SECRET?.trim();
-  return configured && configured.length >= 16 ? configured : EPHEMERAL_SECRET;
+  return configured && configured.length >= 16 ? configured : PERSISTENT_FALLBACK_SECRET;
 }
 
 export function hashPassword(password: string): string {
