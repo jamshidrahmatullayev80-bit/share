@@ -1,0 +1,6 @@
+{
+  "name": "LinkPhone PRO",
+  "description": "Real-time Android-to-Ubuntu and web phone control platform with cryptographic pairing, WebRTC screen mirroring, remote input, notifications bridge, and bidirectional file transfer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

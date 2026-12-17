@@ -1,0 +1,37 @@
+services:
+  backend:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - .:/app
+      - linkphone_storage:/app/storage
+    environment:
+      - LINKPHONE_STORAGE_DIR=/app/storage
+      - LINKPHONE_DATABASE_URL=sqlite:////app/storage/linkphone.db
+      - LINKPHONE_JWT_SECRET=${LINKPHONE_JWT_SECRET:-}
+    command: >
+      sh -c "pip install --no-cache-dir -r backend/requirements.txt &&
+             uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+
+  web:
+    image: node:22-slim
+    working_dir: /app
+    volumes:
+      - .:/app
+      - linkphone_storage:/app/storage
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - LINKPHONE_STORAGE_DIR=/app/storage
+      - LINKPHONE_DB_PATH=/app/storage/linkphone.db
+    command: >
+      sh -c "npm install && npm run build && npm run start"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  linkphone_storage:
