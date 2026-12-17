@@ -4,7 +4,6 @@ import http from 'node:http';
 import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import QRCode from 'qrcode';
-import { createServer as createViteServer } from 'vite';
 import {
   db,
   recordAudit,
@@ -712,6 +711,7 @@ export async function createLinkPhoneApp() {
 
   // Vite middleware in development, static dist in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
